@@ -1,0 +1,72 @@
+@page "/"
+
+<PageTitle>Home - HashRouter Demo</PageTitle>
+
+<h1>BlazorHashRouter Demo</h1>
+
+<p>
+    Welcome to the BlazorHashRouter demo! This app demonstrates hash-based client-side routing
+    for Blazor WebAssembly applications.
+</p>
+
+<h2>Features Demonstrated</h2>
+
+<ul>
+    <li>
+        <strong>Hash-based URLs</strong> - All routes use the hash fragment (e.g., <code>#/counter</code>)
+        instead of path-based routing, allowing deployment to static hosts without server-side URL rewriting.
+    </li>
+    <li>
+        <strong>HashNavLink Component</strong> - Drop-in replacement for <code>NavLink</code> that generates
+        hash-based hrefs and properly highlights active routes.
+    </li>
+    <li>
+        <strong>Route Parameters</strong> - Supports standard Blazor route parameters like <code>{"{id:int}"}</code>.
+        Try the <HashNavLink Href="/products">Products</HashNavLink> page.
+    </li>
+    <li>
+        <strong>Query Parameters</strong> - Query strings within the hash are fully supported.
+        Try the <HashNavLink Href="/query-demo">Query Params</HashNavLink> page.
+    </li>
+    <li>
+        <strong>NavigationLock</strong> - The <code>&lt;NavigationLock&gt;</code> component works with hash navigation
+        to warn users about unsaved changes.
+        Try the <HashNavLink Href="/form">NavigationLock</HashNavLink> page.
+    </li>
+    <li>
+        <strong>Programmatic Navigation</strong> - Use <code>NavigationManager.NavigateTo("#/path")</code> or
+        the <code>NavigateToHashRoute("/path")</code> extension method.
+    </li>
+</ul>
+
+<h2>Try It Out</h2>
+
+<p>Click the navigation links in the sidebar, or use these buttons for programmatic navigation:</p>
+
+<div class="d-flex gap-2 mb-3">
+    <button class="btn btn-primary" @onclick="@(() => NavigationManager.NavigateTo("#/counter"))">
+        Go to Counter (NavigateTo)
+    </button>
+    <button class="btn btn-secondary" @onclick="@(() => NavigationManager.NavigateToHashRoute("/products"))">
+        Go to Products (Extension)
+    </button>
+</div>
+
+<h2>How It Works</h2>
+
+<p>
+    The <code>HashRouter</code> component subscribes to <code>NavigationManager.LocationChanged</code> events
+    and extracts the path from the URL's hash fragment for route matching. It uses Blazor's internal
+    <code>RouteTableFactory</code> via reflection to match routes against your page components.
+</p>
+
+<pre><code>&lt;HashRouter AppAssembly="@@typeof(App).Assembly"&gt;
+    &lt;Found Context="routeData"&gt;
+        &lt;RouteView RouteData="@@routeData" DefaultLayout="@@typeof(MainLayout)" /&gt;
+    &lt;/Found&gt;
+&lt;/HashRouter&gt;</code></pre>
+
+@code {
+    [Inject]
+    private NavigationManager NavigationManager { get; set; } = default!;
+}

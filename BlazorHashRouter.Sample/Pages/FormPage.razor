@@ -1,0 +1,140 @@
+@page "/form"
+
+<PageTitle>NavigationLock Demo - HashRouter Demo</PageTitle>
+
+<h1>NavigationLock Demo</h1>
+
+<p>
+    This page demonstrates that <code>&lt;NavigationLock&gt;</code> works with hash-based routing
+    to warn users about unsaved changes before navigating away.
+</p>
+
+<div class="alert alert-info">
+    <strong>Instructions:</strong> Enter some text in the form below, then try to navigate away
+    using the sidebar links, browser back button, or the links on this page. You should see a
+    confirmation dialog asking if you want to leave.
+</div>
+
+<NavigationLock OnBeforeInternalNavigation="OnBeforeInternalNavigation" ConfirmExternalNavigation="@hasUnsavedChanges" />
+
+<div class="card mb-4">
+    <div class="card-header">
+        Sample Form
+        @if (hasUnsavedChanges)
+        {
+            <span class="badge bg-warning text-dark ms-2">Unsaved Changes</span>
+        }
+        else
+        {
+            <span class="badge bg-success ms-2">No Changes</span>
+        }
+    </div>
+    <div class="card-body">
+        <div class="mb-3">
+            <label class="form-label">Name</label>
+            <input type="text" class="form-control" @bind="formName" @bind:event="oninput" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Email</label>
+            <input type="email" class="form-control" @bind="formEmail" @bind:event="oninput" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Notes</label>
+            <textarea class="form-control" rows="3" @bind="formNotes" @bind:event="oninput"></textarea>
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" @onclick="SaveChanges" disabled="@(!hasUnsavedChanges)">
+                Save Changes
+            </button>
+            <button class="btn btn-secondary" @onclick="DiscardChanges" disabled="@(!hasUnsavedChanges)">
+                Discard Changes
+            </button>
+        </div>
+    </div>
+</div>
+
+<h4>Try Navigating Away</h4>
+<p>With unsaved changes, try these navigation methods:</p>
+
+<ul>
+    <li>Click a link in the sidebar</li>
+    <li>Use the browser's back/forward buttons</li>
+    <li>Click: <HashNavLink Href="/">Home</HashNavLink> or <HashNavLink Href="/counter">Counter</HashNavLink></li>
+    <li>Programmatic: <button class="btn btn-link p-0" @onclick="@(() => NavigationManager.NavigateTo("#/products"))">Go to Products</button></li>
+</ul>
+
+<h4>How It Works</h4>
+<p>
+    The <code>&lt;NavigationLock&gt;</code> component hooks into Blazor's <code>LocationChangingHandlers</code>,
+    which fire before any navigation occurs—including hash-based navigation. This means you can prevent
+    navigation and show a confirmation dialog.
+</p>
+
+<pre><code>&lt;NavigationLock 
+    OnBeforeInternalNavigation="OnBeforeInternalNavigation" 
+    ConfirmExternalNavigation="@@hasUnsavedChanges" /&gt;
+
+@@code {
+    private async Task OnBeforeInternalNavigation(LocationChangingContext context)
+    {
+        if (hasUnsavedChanges)
+        {
+            var confirmed = await JS.InvokeAsync&lt;bool&gt;("confirm", 
+                "You have unsaved changes. Are you sure you want to leave?");
+            
+            if (!confirmed)
+            {
+                context.PreventNavigation();
+            }
+        }
+    }
+}</code></pre>
+
+@code {
+    [Inject]
+    private NavigationManager NavigationManager { get; set; } = default!;
+    
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
+    private string formName = "";
+    private string formEmail = "";
+    private string formNotes = "";
+    
+    private string savedName = "";
+    private string savedEmail = "";
+    private string savedNotes = "";
+
+    private bool hasUnsavedChanges => 
+        formName != savedName || 
+        formEmail != savedEmail || 
+        formNotes != savedNotes;
+
+    private async Task OnBeforeInternalNavigation(LocationChangingContext context)
+    {
+        if (hasUnsavedChanges)
+        {
+            var confirmed = await JS.InvokeAsync<bool>("confirm", 
+                "You have unsaved changes. Are you sure you want to leave this page?");
+            
+            if (!confirmed)
+            {
+                context.PreventNavigation();
+            }
+        }
+    }
+
+    private void SaveChanges()
+    {
+        savedName = formName;
+        savedEmail = formEmail;
+        savedNotes = formNotes;
+    }
+
+    private void DiscardChanges()
+    {
+        formName = savedName;
+        formEmail = savedEmail;
+        formNotes = savedNotes;
+    }
+}

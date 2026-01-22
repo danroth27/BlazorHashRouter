@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="BlazorHashRouter.Sample/BlazorHashRouter.Sample.csproj" />
+  <Project Path="BlazorHashRouter/BlazorHashRouter.csproj" />
+</Solution>

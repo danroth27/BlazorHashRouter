@@ -1,0 +1,54 @@
+@page "/products"
+@page "/products/{productId:int}"
+
+<PageTitle>Products - HashRouter Demo</PageTitle>
+
+<h1>Products</h1>
+
+<p>This page demonstrates route parameters with hash-based routing.</p>
+
+@if (ProductId.HasValue)
+{
+    <div class="alert alert-info">
+        <strong>Viewing Product ID:</strong> @ProductId
+    </div>
+    
+    <div class="card mb-3">
+        <div class="card-body">
+            <h5 class="card-title">Product @ProductId</h5>
+            <p class="card-text">This is the detail view for product #@ProductId.</p>
+            <HashNavLink class="btn btn-secondary" Href="/products">Back to Products List</HashNavLink>
+        </div>
+    </div>
+}
+else
+{
+    <p>Select a product to view details:</p>
+    
+    <div class="list-group mb-3">
+        @for (int i = 1; i <= 5; i++)
+        {
+            var productId = i;
+            <HashNavLink class="list-group-item list-group-item-action" Href="@($"/products/{productId}")">
+                Product @productId
+            </HashNavLink>
+        }
+    </div>
+}
+
+<h4>How It Works</h4>
+<p>
+    This page uses two route templates:
+</p>
+<ul>
+    <li><code>@@page "/products"</code> - Lists all products</li>
+    <li><code>@@page "/products/{"{ProductId:int}"}"</code> - Shows product details</li>
+</ul>
+<p>
+    The URLs become <code>#/products</code> and <code>#/products/123</code> respectively.
+</p>
+
+@code {
+    [Parameter]
+    public int? ProductId { get; set; }
+}

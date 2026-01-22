@@ -1,0 +1,88 @@
+@page "/query-demo"
+
+<PageTitle>Query Parameters - HashRouter Demo</PageTitle>
+
+<h1>Query Parameters Demo</h1>
+
+<p>This page demonstrates query parameters within hash-based URLs.</p>
+
+<div class="card mb-3">
+    <div class="card-header">Current Query Parameters</div>
+    <div class="card-body">
+        <p><strong>Raw Query String:</strong> <code>@(QueryString ?? "(none)")</code></p>
+        <p><strong>Parsed Parameters:</strong></p>
+        @if (QueryParams.Count > 0)
+        {
+            <ul>
+                @foreach (var param in QueryParams)
+                {
+                    <li><code>@param.Key</code> = <code>@param.Value</code></li>
+                }
+            </ul>
+        }
+        else
+        {
+            <p class="text-muted">No query parameters present.</p>
+        }
+    </div>
+</div>
+
+<h4>Try It Out</h4>
+
+<p>Click these links to add query parameters:</p>
+
+<div class="d-flex gap-2 flex-wrap mb-3">
+    <a href="#/query-demo?name=Alice" class="btn btn-outline-primary">?name=Alice</a>
+    <a href="#/query-demo?name=Bob&age=30" class="btn btn-outline-primary">?name=Bob&age=30</a>
+    <a href="#/query-demo?category=electronics&sort=price&order=desc" class="btn btn-outline-primary">Multiple params</a>
+    <a href="#/query-demo" class="btn btn-outline-secondary">Clear params</a>
+</div>
+
+<h4>Programmatic Navigation with Query Parameters</h4>
+
+<div class="mb-3">
+    <label class="form-label">Search Term:</label>
+    <div class="input-group">
+        <input type="text" class="form-control" @bind="searchTerm" placeholder="Enter search term..." />
+        <button class="btn btn-primary" @onclick="NavigateWithSearch">Search</button>
+    </div>
+</div>
+
+<h4>How It Works</h4>
+
+<p>
+    Query parameters are included in the hash fragment: <code>#/query-demo?name=value</code>
+</p>
+<p>
+    Use the extension methods to parse query parameters:
+</p>
+
+<pre><code>// Get raw query string
+var query = NavigationManager.GetHashQueryString();
+
+// Get parsed parameters as dictionary
+var queryParams = NavigationManager.GetHashQueryParameters();</code></pre>
+
+@code {
+    [Inject]
+    private NavigationManager NavigationManager { get; set; } = default!;
+
+    private string? QueryString => NavigationManager.GetHashQueryString();
+    private IReadOnlyDictionary<string, string> QueryParams => NavigationManager.GetHashQueryParameters();
+    
+    private string searchTerm = "";
+
+    protected override void OnInitialized()
+    {
+        NavigationManager.LocationChanged += (_, _) => StateHasChanged();
+    }
+
+    private void NavigateWithSearch()
+    {
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var encodedTerm = Uri.EscapeDataString(searchTerm);
+            NavigationManager.NavigateTo($"#/query-demo?search={encodedTerm}");
+        }
+    }
+}

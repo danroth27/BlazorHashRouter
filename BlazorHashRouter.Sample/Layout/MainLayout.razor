@@ -1,0 +1,63 @@
+@inherits LayoutComponentBase
+
+<div class="page">
+    <div class="sidebar">
+        <div class="top-row ps-3 navbar navbar-dark">
+            <div class="container-fluid">
+                <a class="navbar-brand" href="#">HashRouter Demo</a>
+            </div>
+        </div>
+
+        <nav class="flex-column">
+            <div class="nav-item px-3">
+                <HashNavLink class="nav-link" Href="/" Match="NavLinkMatch.All">
+                    <span class="bi bi-house-door-fill" aria-hidden="true"></span> Home
+                </HashNavLink>
+            </div>
+            <div class="nav-item px-3">
+                <HashNavLink class="nav-link" Href="/counter">
+                    <span class="bi bi-plus-square-fill" aria-hidden="true"></span> Counter
+                </HashNavLink>
+            </div>
+            <div class="nav-item px-3">
+                <HashNavLink class="nav-link" Href="/products">
+                    <span class="bi bi-list-nested" aria-hidden="true"></span> Products
+                </HashNavLink>
+            </div>
+            <div class="nav-item px-3">
+                <HashNavLink class="nav-link" Href="/query-demo">
+                    <span class="bi bi-search" aria-hidden="true"></span> Query Params
+                </HashNavLink>
+            </div>
+            <div class="nav-item px-3">
+                <HashNavLink class="nav-link" Href="/form">
+                    <span class="bi bi-lock-fill" aria-hidden="true"></span> NavigationLock
+                </HashNavLink>
+            </div>
+        </nav>
+    </div>
+
+    <main>
+        <div class="top-row px-4">
+            <span class="current-url">
+                Current URL hash: <code>@HashFragment</code>
+            </span>
+        </div>
+
+        <article class="content px-4">
+            @Body
+        </article>
+    </main>
+</div>
+
+@code {
+    [Inject]
+    private NavigationManager NavigationManager { get; set; } = default!;
+
+    private string HashFragment => NavigationManager.GetHashFragment();
+
+    protected override void OnInitialized()
+    {
+        NavigationManager.LocationChanged += (_, _) => StateHasChanged();
+    }
+}
