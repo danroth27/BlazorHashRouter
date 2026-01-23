@@ -16,8 +16,7 @@ public static class HashNavigationManagerExtensions
     /// <returns>The path from the hash fragment, or "/" if no hash path is present.</returns>
     public static string GetHashPath(this NavigationManager navigationManager)
     {
-        var uri = navigationManager.Uri;
-        return ExtractHashPath(uri);
+        return HashPath.FromUri(navigationManager.Uri);
     }
 
     /// <summary>
@@ -29,8 +28,7 @@ public static class HashNavigationManagerExtensions
     /// <returns>The query string from the hash fragment (without the leading ?), or null if none.</returns>
     public static string? GetHashQueryString(this NavigationManager navigationManager)
     {
-        var uri = navigationManager.Uri;
-        return ExtractHashQueryString(uri);
+        return HashPath.QueryStringFromUri(navigationManager.Uri);
     }
 
     /// <summary>
@@ -46,8 +44,8 @@ public static class HashNavigationManagerExtensions
         bool forceLoad = false, 
         bool replace = false)
     {
-        var hashPath = path.StartsWith('/') ? $"#{path}" : $"#/{path}";
-        navigationManager.NavigateTo(hashPath, forceLoad, replace);
+        var hashHref = HashPath.ToHref(path);
+        navigationManager.NavigateTo(hashHref, forceLoad, replace);
     }
 
     /// <summary>
@@ -59,23 +57,7 @@ public static class HashNavigationManagerExtensions
     /// <returns>The full hash fragment without the leading #, or "/" if no hash is present.</returns>
     public static string GetHashFragment(this NavigationManager navigationManager)
     {
-        var uri = navigationManager.Uri;
-        var hashIndex = uri.IndexOf('#');
-        
-        if (hashIndex < 0 || hashIndex >= uri.Length - 1)
-        {
-            return "/";
-        }
-
-        var fragment = uri[(hashIndex + 1)..];
-        
-        // Ensure it starts with /
-        if (!fragment.StartsWith('/'))
-        {
-            fragment = "/" + fragment;
-        }
-
-        return fragment;
+        return HashPath.FragmentFromUri(navigationManager.Uri);
     }
 
     /// <summary>
@@ -105,80 +87,11 @@ public static class HashNavigationManagerExtensions
         return result;
     }
 
-    private static string ExtractHashPath(string uri)
-    {
-        var hashIndex = uri.IndexOf('#');
-        
-        if (hashIndex < 0 || hashIndex >= uri.Length - 1)
-        {
-            return "/";
-        }
-
-        var fragment = uri[(hashIndex + 1)..];
-        
-        // Remove query string if present
-        var queryIndex = fragment.IndexOf('?');
-        if (queryIndex >= 0)
-        {
-            fragment = fragment[..queryIndex];
-        }
-
-        // Ensure it starts with /
-        if (!fragment.StartsWith('/'))
-        {
-            fragment = "/" + fragment;
-        }
-
-        return fragment;
-    }
-
     /// <summary>
     /// Extracts the path from a hash fragment string (e.g., "#/counter" -> "/counter").
     /// </summary>
     internal static string ExtractPathFromHash(string hash)
     {
-        if (string.IsNullOrEmpty(hash))
-        {
-            return "/";
-        }
-
-        // Remove the leading # if present
-        var fragment = hash.StartsWith('#') ? hash[1..] : hash;
-        
-        // Remove query string if present
-        var queryIndex = fragment.IndexOf('?');
-        if (queryIndex >= 0)
-        {
-            fragment = fragment[..queryIndex];
-        }
-
-        // Ensure it starts with /
-        if (!fragment.StartsWith('/'))
-        {
-            fragment = "/" + fragment;
-        }
-
-        return string.IsNullOrEmpty(fragment) ? "/" : fragment;
-    }
-
-    private static string? ExtractHashQueryString(string uri)
-    {
-        var hashIndex = uri.IndexOf('#');
-        
-        if (hashIndex < 0 || hashIndex >= uri.Length - 1)
-        {
-            return null;
-        }
-
-        var fragment = uri[(hashIndex + 1)..];
-        
-        // Find query string
-        var queryIndex = fragment.IndexOf('?');
-        if (queryIndex < 0 || queryIndex >= fragment.Length - 1)
-        {
-            return null;
-        }
-
-        return fragment[(queryIndex + 1)..];
+        return HashPath.Normalize(hash);
     }
 }

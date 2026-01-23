@@ -51,8 +51,8 @@ public class HashNavLinkTests : BunitContext
             .Add(p => p.ChildContent, builder => builder.AddContent(0, "Home")));
 
         var anchor = cut.Find("a");
-        // Implementation generates "#" for root path (empty after trimming "/")
-        Assert.Equal("#", anchor.GetAttribute("href"));
+        // Refactored implementation consistently generates "#/" for root path
+        Assert.Equal("#/", anchor.GetAttribute("href"));
     }
 
     [Fact]
@@ -63,8 +63,8 @@ public class HashNavLinkTests : BunitContext
             .Add(p => p.ChildContent, builder => builder.AddContent(0, "Home")));
 
         var anchor = cut.Find("a");
-        // Implementation generates "#" for empty path
-        Assert.Equal("#", anchor.GetAttribute("href"));
+        // Refactored implementation consistently generates "#/" for empty path
+        Assert.Equal("#/", anchor.GetAttribute("href"));
     }
 
     [Fact]

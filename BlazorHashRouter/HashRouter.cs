@@ -38,19 +38,9 @@ public sealed class HashNavigationContext
 /// since the hash is used for routing. Consider using query parameters (e.g., #/page?anchor=section)
 /// or JavaScript scrolling as an alternative if in-page navigation is needed.
 /// </remarks>
-public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
+public partial class HashRouter : IComponent, IHandleAfterRender, IAsyncDisposable
 {
-    // Cached reflection members for accessing internal Blazor routing types
-    private static Type? _routeTableFactoryType;
-    private static MethodInfo? _createMethod;
-    private static Type? _routeTableType;
-    private static MethodInfo? _routeMethod;
-    private static Type? _routeContextType;
-    private static ConstructorInfo? _routeContextCtor;
-    private static PropertyInfo? _handlerProperty;
-    private static PropertyInfo? _parametersProperty;
-    private static bool _reflectionInitialized;
-    private static readonly object _reflectionLock = new();
+    private const string JsModulePath = "./_content/BlazorHashRouter/hashRouter.js";
 
     private RenderHandle _renderHandle;
     private bool _navigationInterceptionEnabled;
@@ -58,6 +48,13 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
     private bool _isDisposed;
     private string? _lastRenderedHash;
     private DotNetObjectReference<HashRouter>? _dotNetRef;
+    private IJSObjectReference? _jsModule;
+    private int _jsCallbackIndex = -1;
+
+    // Cached reflection state using Lazy<T> for thread-safe initialization
+    private static readonly Lazy<ReflectionCache> _reflectionCache = new(
+        () => new ReflectionCache(),
+        LazyThreadSafetyMode.ExecutionAndPublication);
 
     [Inject]
     private NavigationManager NavigationManager { get; set; } = default!;
@@ -143,14 +140,39 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
-        if (!_isDisposed)
+        if (_isDisposed) return;
+        _isDisposed = true;
+
+        NavigationManager.LocationChanged -= OnLocationChanged;
+
+        // Unregister JS callback to prevent memory leaks
+        if (_jsModule is not null && _jsCallbackIndex >= 0)
         {
-            _isDisposed = true;
-            NavigationManager.LocationChanged -= OnLocationChanged;
-            _dotNetRef?.Dispose();
+            try
+            {
+                await _jsModule.InvokeVoidAsync("unregister", _jsCallbackIndex);
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected, nothing to clean up
+            }
         }
+
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // Circuit disconnected
+            }
+        }
+
+        _dotNetRef?.Dispose();
     }
 
     /// <inheritdoc />
@@ -160,8 +182,6 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
         {
             _navigationInterceptionEnabled = true;
             await NavigationInterception.EnableNavigationInterceptionAsync();
-            
-            // Initialize JavaScript hashchange listener
             await InitializeJsInteropAsync();
         }
     }
@@ -171,61 +191,12 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
         try
         {
             _dotNetRef = DotNetObjectReference.Create(this);
-            
-            // Register the hashchange handler function if not already registered
-            await JSRuntime.InvokeVoidAsync("eval", @"
-                if (!window.__hashRouterInitialized) {
-                    window.__hashRouterCallbacks = [];
-                    window.__hashRouterLastHash = window.location.hash;
-                    
-                    window.__hashRouterNotify = function() {
-                        var hash = window.location.hash;
-                        if (hash !== window.__hashRouterLastHash) {
-                            window.__hashRouterLastHash = hash;
-                            window.__hashRouterCallbacks.forEach(function(cb) {
-                                if (cb) {
-                                    cb.invokeMethodAsync('OnHashChanged', hash);
-                                }
-                            });
-                        }
-                    };
-                    
-                    // Listen for hashchange (back/forward navigation)
-                    window.addEventListener('hashchange', window.__hashRouterNotify);
-                    
-                    // Listen for popstate (browser back/forward)
-                    window.addEventListener('popstate', window.__hashRouterNotify);
-                    
-                    // Intercept pushState and replaceState to detect hash changes
-                    var originalPushState = history.pushState;
-                    history.pushState = function() {
-                        originalPushState.apply(this, arguments);
-                        setTimeout(window.__hashRouterNotify, 0);
-                    };
-                    
-                    var originalReplaceState = history.replaceState;
-                    history.replaceState = function() {
-                        originalReplaceState.apply(this, arguments);
-                        setTimeout(window.__hashRouterNotify, 0);
-                    };
-                    
-                    window.__hashRouterInitialized = true;
-                    
-                    window.__hashRouterRegister = function(dotNetRef) {
-                        var index = window.__hashRouterCallbacks.length;
-                        window.__hashRouterCallbacks.push(dotNetRef);
-                        return index;
-                    };
-                }
-            ");
-            
-            // Register this instance's callback
-            await JSRuntime.InvokeVoidAsync("__hashRouterRegister", _dotNetRef);
+            _jsModule = await JSRuntime.InvokeAsync<IJSObjectReference>("import", JsModulePath);
+            _jsCallbackIndex = await _jsModule.InvokeAsync<int>("register", _dotNetRef);
         }
-        catch (Exception ex)
+        catch (JSException ex)
         {
-            Console.WriteLine($"Failed to initialize JS interop: {ex.Message}");
-            Console.WriteLine(ex.ToString());
+            Console.WriteLine($"HashRouter: Failed to initialize JS interop: {ex.Message}");
         }
     }
 
@@ -236,12 +207,9 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
     public async Task OnHashChanged(string newHash)
     {
         if (_isDisposed) return;
-        
-        // Extract the path from the hash passed from JavaScript
-        var hashPath = HashNavigationManagerExtensions.ExtractPathFromHash(newHash);
-        
-        // Force re-render by clearing the last rendered hash
-        _lastRenderedHash = null;
+
+        var hashPath = HashPath.Normalize(newHash);
+        _lastRenderedHash = null; // Force re-render
         await RefreshWithHashAsync(hashPath, isNavigationIntercepted: false);
     }
 
@@ -253,7 +221,7 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
 
     private async Task RefreshAsync(bool isNavigationIntercepted)
     {
-        var hashPath = HashNavigationManagerExtensions.GetHashPath(NavigationManager);
+        var hashPath = HashPath.FromUri(NavigationManager.Uri);
         await RefreshWithHashAsync(hashPath, isNavigationIntercepted);
     }
 
@@ -265,13 +233,13 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
             return;
         }
         _lastRenderedHash = hashPath;
-        
+
         // If there's an OnNavigateAsync callback, invoke it
         if (OnNavigateAsync.HasDelegate)
         {
             var cts = new CancellationTokenSource();
             var navigateContext = new HashNavigationContext(hashPath, cts.Token);
-            
+
             try
             {
                 await OnNavigateAsync.InvokeAsync(navigateContext);
@@ -282,16 +250,13 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
             }
         }
 
-        Refresh(hashPath, isNavigationIntercepted);
+        Refresh(hashPath);
     }
 
-    private void Refresh(string hashPath, bool isNavigationIntercepted)
+    private void Refresh(string hashPath)
     {
-        // Ensure the path starts with /
-        if (!hashPath.StartsWith('/'))
-        {
-            hashPath = "/" + hashPath;
-        }
+        // Normalize the path
+        hashPath = HashPath.Normalize(hashPath);
 
         // Try to match the route
         var routeData = MatchRoute(hashPath);
@@ -321,109 +286,101 @@ public partial class HashRouter : IComponent, IHandleAfterRender, IDisposable
         }
     }
 
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.RouteTableFactory", "Microsoft.AspNetCore.Components")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteTable", "Microsoft.AspNetCore.Components")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteContext", "Microsoft.AspNetCore.Components")]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteKey", "Microsoft.AspNetCore.Components")]
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Route types are preserved via DynamicDependency attributes")]
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Route types are preserved via DynamicDependency attributes")]
-    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Route types are preserved via DynamicDependency attributes")]
-    private static void InitializeReflection()
-    {
-        if (_reflectionInitialized)
-            return;
-
-        lock (_reflectionLock)
-        {
-            if (_reflectionInitialized)
-                return;
-
-            var componentsAssembly = typeof(RouteData).Assembly;
-
-            _routeTableFactoryType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.RouteTableFactory");
-            _routeTableType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteTable");
-            _routeContextType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteContext");
-
-            if (_routeTableFactoryType is null || _routeTableType is null || _routeContextType is null)
-            {
-                throw new InvalidOperationException(
-                    "Failed to locate internal Blazor routing types. This may indicate an incompatible version of Blazor.");
-            }
-
-            // Get the RouteTableFactory.Instance field and Create method
-            var instanceField = _routeTableFactoryType.GetField("Instance", BindingFlags.Public | BindingFlags.Static);
-            var factoryInstance = instanceField?.GetValue(null);
-
-            // Get Create method with specific signature (RouteKey, IServiceProvider)
-            var routeKeyType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteKey");
-            _createMethod = _routeTableFactoryType.GetMethod("Create", BindingFlags.Public | BindingFlags.Instance, null, new[] { routeKeyType!, typeof(IServiceProvider) }, null);
-
-            // Get RouteTable.Route method
-            _routeMethod = _routeTableType.GetMethod("Route", BindingFlags.Public | BindingFlags.Instance);
-
-            // Get RouteContext constructor and properties
-            _routeContextCtor = _routeContextType.GetConstructor(new[] { typeof(string) });
-            _handlerProperty = _routeContextType.GetProperty("Handler", BindingFlags.Public | BindingFlags.Instance);
-            _parametersProperty = _routeContextType.GetProperty("Parameters", BindingFlags.Public | BindingFlags.Instance);
-
-            _reflectionInitialized = true;
-        }
-    }
-
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Route types are preserved via DynamicDependency attributes")]
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Route types are preserved via DynamicDependency attributes")]
-    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Route types are preserved via DynamicDependency attributes")]
     private void InitializeRouteTable()
     {
-        if (_routeTableInitialized)
-            return;
+        if (_routeTableInitialized) return;
 
-        InitializeReflection();
-
+        var cache = _reflectionCache.Value;
         var componentsAssembly = typeof(RouteData).Assembly;
 
         // Create RouteKey
-        var routeKeyType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteKey");
-        var routeKeyCtor = routeKeyType?.GetConstructor(new[] { typeof(Assembly), typeof(IEnumerable<Assembly>) });
-        var routeKey = routeKeyCtor?.Invoke(new object?[] { AppAssembly, AdditionalAssemblies });
+        var routeKey = cache.RouteKeyCtor?.Invoke(new object?[] { AppAssembly, AdditionalAssemblies });
 
         // Get RouteTableFactory.Instance
-        var instanceField = _routeTableFactoryType!.GetField("Instance", BindingFlags.Public | BindingFlags.Static);
-        var factoryInstance = instanceField?.GetValue(null);
+        var factoryInstance = cache.InstanceField?.GetValue(null);
 
         // Call Create method
-        _routeTable = _createMethod?.Invoke(factoryInstance, new object?[] { routeKey, ServiceProvider });
+        _routeTable = cache.CreateMethod?.Invoke(factoryInstance, new object?[] { routeKey, ServiceProvider });
         _routeTableInitialized = true;
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Route types are preserved via DynamicDependency attributes")]
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Route types are preserved via DynamicDependency attributes")]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Route types are preserved via DynamicDependency")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Route types are preserved via DynamicDependency")]
     private RouteData? MatchRoute(string path)
     {
-        if (_routeTable is null || _routeContextCtor is null || _routeMethod is null || 
-            _handlerProperty is null || _parametersProperty is null)
+        var cache = _reflectionCache.Value;
+
+        if (_routeTable is null || cache.RouteContextCtor is null || cache.RouteMethod is null ||
+            cache.HandlerProperty is null || cache.ParametersProperty is null)
         {
             return null;
         }
 
         // Create RouteContext
-        var context = _routeContextCtor.Invoke(new object[] { path });
+        var context = cache.RouteContextCtor.Invoke(new object[] { path });
 
         // Call RouteTable.Route(context)
-        _routeMethod.Invoke(_routeTable, new[] { context });
+        cache.RouteMethod.Invoke(_routeTable, new[] { context });
 
         // Get the handler
-        var handler = _handlerProperty.GetValue(context) as Type;
-
+        var handler = cache.HandlerProperty.GetValue(context) as Type;
         if (handler is null)
         {
             return null;
         }
 
         // Get the parameters
-        var parameters = _parametersProperty.GetValue(context) as IReadOnlyDictionary<string, object?>;
+        var parameters = cache.ParametersProperty.GetValue(context) as IReadOnlyDictionary<string, object?>;
         parameters ??= new Dictionary<string, object?>();
 
         return new RouteData(handler, parameters);
+    }
+
+    /// <summary>
+    /// Cached reflection members for accessing internal Blazor routing types.
+    /// Initialized once using Lazy&lt;T&gt; for thread-safe, lock-free access.
+    /// </summary>
+    private sealed class ReflectionCache
+    {
+        public FieldInfo? InstanceField { get; }
+        public MethodInfo? CreateMethod { get; }
+        public MethodInfo? RouteMethod { get; }
+        public ConstructorInfo? RouteContextCtor { get; }
+        public ConstructorInfo? RouteKeyCtor { get; }
+        public PropertyInfo? HandlerProperty { get; }
+        public PropertyInfo? ParametersProperty { get; }
+
+        [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.RouteTableFactory", "Microsoft.AspNetCore.Components")]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteTable", "Microsoft.AspNetCore.Components")]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteContext", "Microsoft.AspNetCore.Components")]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.All, "Microsoft.AspNetCore.Components.Routing.RouteKey", "Microsoft.AspNetCore.Components")]
+        [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Route types are preserved via DynamicDependency")]
+        [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Route types are preserved via DynamicDependency")]
+        [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Route types are preserved via DynamicDependency")]
+        [UnconditionalSuppressMessage("Trimming", "IL2080", Justification = "Route types are preserved via DynamicDependency")]
+        public ReflectionCache()
+        {
+            var componentsAssembly = typeof(RouteData).Assembly;
+
+            var routeTableFactoryType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.RouteTableFactory");
+            var routeTableType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteTable");
+            var routeContextType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteContext");
+            var routeKeyType = componentsAssembly.GetType("Microsoft.AspNetCore.Components.Routing.RouteKey");
+
+            if (routeTableFactoryType is null || routeTableType is null || routeContextType is null || routeKeyType is null)
+            {
+                throw new InvalidOperationException(
+                    "Failed to locate internal Blazor routing types. This may indicate an incompatible version of Blazor.");
+            }
+
+            InstanceField = routeTableFactoryType.GetField("Instance", BindingFlags.Public | BindingFlags.Static);
+            CreateMethod = routeTableFactoryType.GetMethod("Create", BindingFlags.Public | BindingFlags.Instance, null,
+                new[] { routeKeyType, typeof(IServiceProvider) }, null);
+            RouteMethod = routeTableType.GetMethod("Route", BindingFlags.Public | BindingFlags.Instance);
+            RouteContextCtor = routeContextType.GetConstructor(new[] { typeof(string) });
+            RouteKeyCtor = routeKeyType.GetConstructor(new[] { typeof(Assembly), typeof(IEnumerable<Assembly>) });
+            HandlerProperty = routeContextType.GetProperty("Handler", BindingFlags.Public | BindingFlags.Instance);
+            ParametersProperty = routeContextType.GetProperty("Parameters", BindingFlags.Public | BindingFlags.Instance);
+        }
     }
 }

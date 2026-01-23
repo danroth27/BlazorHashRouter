@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Routing;
-using Microsoft.AspNetCore.Components.Web;
 
 namespace BlazorHashRouter;
 
@@ -12,7 +11,6 @@ namespace BlazorHashRouter;
 public class HashNavLink : ComponentBase, IDisposable
 {
     private bool _isActive;
-    private string? _hrefAbsolute;
     private string? _class;
     private bool _isDisposed;
 
@@ -59,15 +57,6 @@ public class HashNavLink : ComponentBase, IDisposable
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
-        // Compute the hash href
-        string? hashHref = null;
-        if (Href is not null)
-        {
-            var path = Href.TrimStart('/');
-            hashHref = $"#{(path.Length > 0 ? "/" : "")}{path}";
-            _hrefAbsolute = NavigationManager.ToAbsoluteUri(hashHref).AbsoluteUri;
-        }
-
         // Compute if active
         _isActive = ShouldMatch();
 
@@ -112,32 +101,8 @@ public class HashNavLink : ComponentBase, IDisposable
             return false;
         }
 
-        var currentHashPath = HashNavigationManagerExtensions.GetHashPath(NavigationManager);
-        var linkPath = Href.TrimStart('/');
-
-        // Normalize both paths
-        if (!currentHashPath.StartsWith('/'))
-        {
-            currentHashPath = "/" + currentHashPath;
-        }
-        if (!linkPath.StartsWith('/'))
-        {
-            linkPath = "/" + linkPath;
-        }
-
-        // Remove query string from current path for matching
-        var queryIndex = currentHashPath.IndexOf('?');
-        if (queryIndex >= 0)
-        {
-            currentHashPath = currentHashPath[..queryIndex];
-        }
-
-        // Remove query string from link path for matching
-        queryIndex = linkPath.IndexOf('?');
-        if (queryIndex >= 0)
-        {
-            linkPath = linkPath[..queryIndex];
-        }
+        var currentHashPath = HashPath.FromUri(NavigationManager.Uri);
+        var linkPath = HashPath.Normalize(Href);
 
         return Match switch
         {
@@ -149,7 +114,7 @@ public class HashNavLink : ComponentBase, IDisposable
 
     private static bool IsPathPrefix(string currentPath, string linkPath)
     {
-        // Handle root path
+        // Handle root path - only matches exact root
         if (linkPath == "/")
         {
             return currentPath == "/";
@@ -174,35 +139,17 @@ public class HashNavLink : ComponentBase, IDisposable
         return currentPath[linkPath.Length] == '/';
     }
 
-    private void OnClick(MouseEventArgs args)
-    {
-        // Navigate using NavigationManager with the full absolute URL
-        if (Href is not null)
-        {
-            var path = Href.TrimStart('/');
-            var hashHref = $"#{(path.Length > 0 ? "/" : "")}{path}";
-            // Use absolute URL to ensure NavigationManager treats it as a navigation
-            var absoluteUri = NavigationManager.ToAbsoluteUri(hashHref).AbsoluteUri;
-            NavigationManager.NavigateTo(absoluteUri);
-        }
-    }
-
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         builder.OpenElement(0, "a");
 
-        // Add the href as a hash URL (for accessibility and right-click support)
+        // Add the href as a hash URL - browser handles navigation natively via hashchange
         if (Href is not null)
         {
-            var path = Href.TrimStart('/');
-            var hashHref = $"#{(path.Length > 0 ? "/" : "")}{path}";
+            var hashHref = HashPath.ToHref(Href);
             builder.AddAttribute(1, "href", hashHref);
         }
-
-        // Add click handler to use NavigationManager
-        builder.AddAttribute(2, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, OnClick));
-        builder.AddEventPreventDefaultAttribute(3, "onclick", true);
 
         // Add additional attributes, but exclude 'class' since we handle it specially
         if (AdditionalAttributes is not null)
@@ -211,7 +158,7 @@ public class HashNavLink : ComponentBase, IDisposable
             {
                 if (!string.Equals(attribute.Key, "class", StringComparison.OrdinalIgnoreCase))
                 {
-                    builder.AddAttribute(4, attribute.Key, attribute.Value);
+                    builder.AddAttribute(2, attribute.Key, attribute.Value);
                 }
             }
         }
@@ -219,11 +166,11 @@ public class HashNavLink : ComponentBase, IDisposable
         // Add the computed class
         if (!string.IsNullOrEmpty(_class))
         {
-            builder.AddAttribute(5, "class", _class);
+            builder.AddAttribute(3, "class", _class);
         }
 
         // Add child content
-        builder.AddContent(6, ChildContent);
+        builder.AddContent(4, ChildContent);
 
         builder.CloseElement();
     }
