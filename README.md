@@ -69,14 +69,6 @@ Replace `NavLink` with `HashNavLink` in your navigation:
 <HashNavLink href="/products">Products</HashNavLink>
 ```
 
-### 3. (Optional) Register Services
-
-If using the extension methods for query parameter parsing:
-
-```csharp
-builder.Services.AddHashRouting();
-```
-
 ## Components
 
 ### HashRouter
